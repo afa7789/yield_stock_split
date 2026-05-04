@@ -1,22 +1,22 @@
 # yield_stock_split
 
-Biblioteca Solidity (Foundry/Forge) que adiciona, em qualquer ERC20, **yield
-programável** + **desdobramento e agrupamento de ações** instantâneos.
+Solidity library (Foundry/Forge) that adds, to any ERC20, **programmable yield
++ instant stock split / reverse split** operations.
 
-Inspirada em coisas como stETH (rebase via índice) e nas operações que bolsas
-de verdade fazem com ações (split / reverse split). Ela responde a três
-problemas que num ERC20 tradicional são caros ou impossíveis:
+Inspired by things like stETH (rebase via index) and real-world stock
+exchange operations (split / reverse split). It solves three problems that
+are expensive or impossible in traditional ERC20s:
 
-1. **Yield contínuo no token** sem ter que iterar holders.
-2. **Múltiplos yields acumuláveis com data de início e fim** — pra rodar
-   bônus/promoções que se sobrepõem ou se sucedem.
-3. **Dobrar ou reduzir o saldo de todo mundo numa transação só**, em qualquer
-   dia, em qualquer ordem — sem migrar token, sem snapshot, sem cooldown.
+1. **Continuous yield on token** without iterating holders.
+2. **Multiple accumulable yields with start and end dates** — for running
+   bonuses/promotions that overlap or succeed each other.
+3. **Double or reduce everyone's balance in a single transaction**, on any
+   day, in any order — no token migration, no snapshot, no cooldown.
 
-E o ponto comum, que é o que faz tudo isso ser viável: **nenhuma operação
-itera holders.** Toda escrita é O(1) ou O(programas). Não importa se o token
-tem 10 ou 10 milhões de carteiras — o limite de gas deixa de ser problema
-porque o problema deixa de existir.
+The common thread that makes all this viable: **no operation iterates
+holders.** Every write is O(1) or O(programs). It doesn't matter if the
+token has 10 or 10 million wallets — the gas limit stops being a problem
+because the problem stops existing.
 
 ---
 
@@ -28,53 +28,53 @@ import {YieldToken} from "yield_stock_split/YieldToken.sol";
 
 YieldToken token = new YieldToken("Yield", "YLD", manager);
 
-// 1. Emite 1000 tokens pra alice (todo mundo já existe? só mintar mais)
+// 1. Mint 1000 tokens to alice (everyone already exists? just mint more)
 token.mint(alice, 1_000e18);
 
-// 2. Programa de yield: 5% a.a. por 1 ano
+// 2. Yield program: 5% APY for 1 year
 uint128 r = token.APYBpsToRate(500);
 token.addYieldProgram(uint64(block.timestamp), uint64(block.timestamp + 365 days), r);
 
-// 3. Yield extra acumulável: +3% a.a. só nos próximos 30 dias
-//    (durante a sobreposição os saldos rendem 5% + 3% = 8%)
+// 3. Extra accumulable yield: +3% APY for the next 30 days only
+//    (during overlap balances earn 5% + 3% = 8%)
 token.addYieldProgram(uint64(block.timestamp), uint64(block.timestamp + 30 days),
-                      token.APYBpsToRate(300));
+                       token.APYBpsToRate(300));
 
-// 4. Desdobramento de ação 2:1 — todo saldo dobra, em uma tx
+// 4. Stock split 2:1 — everyone's balance doubles, in one tx
 token.applySplit(2, 1);
 
-// 5. Agrupamento 1:2 — todo saldo cai pela metade, em uma tx
-//    (pode ser hoje, amanhã, ou cinco minutos depois do split anterior)
+// 5. Reverse split 1:2 — everyone's balance halves, in one tx
+//    (can be today, tomorrow, or five minutes after the previous split)
 token.applySplit(1, 2);
 ```
 
-Custo de cada uma dessas operações em gas: **constante**, independente de
-quantos holders o token tem.
+Gas cost of each of these operations: **constant**, regardless of how many
+holders the token has.
 
 ---
 
-## Como ela é estruturada (estilo OpenZeppelin)
+## Structure (OpenZeppelin style)
 
 ```
 src/
-  ERC20YieldSplit.sol     <- biblioteca abstrata. ERC20 base + yield + split.
-                             Sem access control. Hooks internos.
-  YieldToken.sol          <- exemplo concreto: liga a base num único `manager`.
+  ERC20YieldSplit.sol     <- abstract library. Base ERC20 + yield + split.
+                             No access control. Internal hooks.
+  YieldToken.sol          <- concrete example: wires base to a single `manager`.
 test/
-  ERC20YieldSplit.t.sol   <- testes mostrando integração estilo biblioteca
-                             (ex: subclasse com dois papéis owner/treasurer)
-  YieldToken.t.sol        <- testes do exemplo concreto, cobrindo todos os
-                             cenários da biblioteca via API pública
+  ERC20YieldSplit.t.sol   <- tests showing library-style integration
+                             (ex: subclass with two roles owner/treasurer)
+  YieldToken.t.sol        <- tests for the concrete example, covering all
+                             library scenarios via public API
 ```
 
-A separação é igual o padrão da OpenZeppelin: `ERC20YieldSplit` é a
-**abstração reutilizável**; `YieldToken` é uma das infinitas formas de ligar
-ela em access control. Você pode herdar a base e plugar seu sistema favorito
-(Ownable, AccessControl, multisig, DAO, governor, timelock — o que for).
+The separation follows the OpenZeppelin pattern: `ERC20YieldSplit` is the
+**reusable abstraction**; `YieldToken` is one of infinitely many ways to wire
+it into access control. You can inherit the base and plug in your favorite
+system (Ownable, AccessControl, multisig, DAO, governor, timelock — whatever).
 
-### Hooks internos que você expõe pra fora
+### Internal hooks you expose outward
 
-A base abstrata expõe estes hooks `internal`:
+The abstract base exposes these `internal` hooks:
 
 ```solidity
 function _mint(address to, uint256 amount) internal virtual;
@@ -85,17 +85,17 @@ function _deactivateYieldProgram(uint256 id) internal virtual;
 function _applySplit(uint256 numerator, uint256 denominator) internal virtual;
 ```
 
-Você herda e decide quem pode chamar cada um. Olha como fica usando dois
-papéis (owner + treasurer):
+You inherit and decide who can call each one. Here's how it looks using two
+roles (owner + treasurer):
 
 ```solidity
 import {ERC20YieldSplit} from "yield_stock_split/ERC20YieldSplit.sol";
 
-contract MeuToken is ERC20YieldSplit {
+contract MyToken is ERC20YieldSplit {
     address public owner;
     address public treasurer;
 
-    constructor(address o, address t) ERC20YieldSplit("Meu", "MEU") {
+    constructor(address o, address t) ERC20YieldSplit("My", "MY") {
         owner = o;
         treasurer = t;
     }
@@ -103,11 +103,11 @@ contract MeuToken is ERC20YieldSplit {
     modifier onlyOwner() { require(msg.sender == owner); _; }
     modifier onlyTreasurer() { require(msg.sender == treasurer); _; }
 
-    // Tesouraria emite e queima tokens
+    // Treasury mints and burns tokens
     function mint(address to, uint256 amt) external onlyTreasurer { _mint(to, amt); }
     function burn(address from, uint256 amt) external onlyTreasurer { _burn(from, amt); }
 
-    // Owner controla a régua: yield e splits
+    // Owner controls the ruler: yield and splits
     function applySplit(uint256 n, uint256 d) external onlyOwner { _applySplit(n, d); }
     function addProgram(uint64 s, uint64 e, uint128 r) external onlyOwner
         returns (uint256) { return _addYieldProgram(s, e, r); }
@@ -115,202 +115,202 @@ contract MeuToken is ERC20YieldSplit {
 }
 ```
 
-Esse exemplo está em [`test/ERC20YieldSplit.t.sol`](./test/ERC20YieldSplit.t.sol)
-(`contract DualRoleToken`) — totalmente testado.
+This example is in [`test/ERC20YieldSplit.t.sol`](./test/ERC20YieldSplit.t.sol)
+(`contract DualRoleToken`) — fully tested.
 
-Se você quiser o caminho fácil, use `YieldToken.sol` como está: gestor único
-com um único endereço.
+If you want the easy path, use `YieldToken.sol` as is: single manager
+with a single address.
 
 ---
 
-## A ideia central, em três linhas
+## The core idea, in three lines
 
 ```
 balanceOf(user) = shares[user] * yieldIndex / 1e27
 ```
 
-- `shares[user]` muda só em transferência / mint / burn.
-- `yieldIndex` muda no tempo (yield) e em eventos (split). É um único
-  storage global. Mexer nele é uma escrita.
-- Saldo de qualquer holder é uma **leitura** que faz uma multiplicação.
-  Yield já vem aplicado, mesmo que ninguém tenha tocado a conta da pessoa.
+- `shares[user]` only changes on transfer / mint / burn.
+- `yieldIndex` changes over time (yield) and on events (split). It's a single
+  global storage. Modifying it is one write.
+- Any holder's balance is a **read** that performs a multiplication.
+  Yield is already applied, even if no one has touched the person's account.
 
 ---
 
-## O que a biblioteca te dá
+## What the library gives you
 
-### 1. Yield acumulável e com vencimento
+### 1. Accumulable yield with maturity
 
 ```solidity
 uint128 r = token.APYBpsToRate(500); // 5% APY linear
 token.addYieldProgram(uint64(block.timestamp), uint64(block.timestamp + 365 days), r);
 ```
 
-- `start` e `end` definem a janela. `end = 0` = perpétuo.
-- Rodam **vários ao mesmo tempo**: as taxas **somam** dentro do trecho de
-  sobreposição. Programa de 5% + programa de 3% durante 1 ano sobreposto =
-  8% efetivo nesse 1 ano.
-- Programas não podem ser retroativos (`start >= block.timestamp`).
-- `deactivateYieldProgram(id)` corta um programa em andamento (yield
-  passado fica preservado, futuro é zerado).
+- `start` and `end` define the window. `end = 0` = perpetual.
+- **Multiple programs run simultaneously**: rates **sum** within the overlap
+  segment. 5% program + 3% program for 1 year overlapped = 8% effective
+  for that 1 year.
+- Programs cannot be retroactive (`start >= block.timestamp`).
+- `deactivateYieldProgram(id)` cuts an ongoing program (past yield
+  is preserved, future is zeroed).
 
-Casos cobertos por teste:
+Test-covered cases:
 
-| Cenário | Teste |
+| Scenario | Test |
 |---|---|
-| Programa único 10% por 1 ano | `test_singleProgramAccruesOverTime` |
-| Programa com data de fim deixa saldo congelado | `test_programWithEndDateStops` |
-| Cancelamento congela yield | `test_programDeactivationFreezesYield` |
-| Dois programas 100% sobrepostos somam taxas | `test_overlappingProgramsCompose` |
-| Sobreposição parcial: contrato segmenta corretamente | `test_partialOverlapPrograms` |
-| Programas em sequência, taxas diferentes | `test_threeSequentialProgramsDifferentRates` |
-| Programa começa no futuro | `test_programScheduledForFuture` |
+| Single 10% program for 1 year | `test_singleProgramAccruesOverTime` |
+| Program with end date leaves balance frozen | `test_programWithEndDateStops` |
+| Cancellation freezes yield | `test_programDeactivationFreezesYield` |
+| Two 100% overlapping programs sum rates | `test_overlappingProgramsCompose` |
+| Partial overlap: contract segments correctly | `test_partialOverlapPrograms` |
+| Sequential programs, different rates | `test_threeSequentialProgramsDifferentRates` |
+| Program starts in the future | `test_programScheduledForFuture` |
 
-### 2. Desdobramento / agrupamento — `applySplit`
+### 2. Stock split / reverse split — `applySplit`
 
 ```solidity
-token.applySplit(2, 1); // 2-for-1: todo mundo dobra
-token.applySplit(1, 2); // 1-for-2: todo mundo cai pela metade
-token.applySplit(3, 2); // bônus de 50%
+token.applySplit(2, 1); // 2-for-1: everyone doubles
+token.applySplit(1, 2); // 1-for-2: everyone halves
+token.applySplit(3, 2); // 50% bonus
 ```
 
-Custo: **O(1)**. Faz uma multiplicação no `yieldIndex`. Todo saldo é
-reflexo disso na próxima leitura.
+Cost: **O(1)**. Performs a multiplication on `yieldIndex`. Every balance
+reflects this on the next read.
 
-**Não tem cooldown.** O gestor pode dobrar hoje e reduzir pela metade
-amanhã se quiser. Pode encadear três splits no mesmo bloco. Tudo testado:
+**No cooldown.** The manager can double today and halve tomorrow
+if they want. Can chain three splits in the same block. All tested:
 
 - `test_splitDoublesAllBalances`
 - `test_reverseSplitHalves`
-- **`test_doubleTodayHalveTomorrow`** — exatamente o caso "dobra num dia, reduz no outro"
-- **`test_threeSplitsInOneTransaction`** — três splits em sequência num bloco só
-- `test_splitDoesNotInterruptRunningProgram` — split combina com yield ativo
-- `test_splitAfterTwoYearsCombinesWithYield` — yield de 2 anos + split 2:1
+- **`test_doubleTodayHalveTomorrow`** — exactly the case "double one day, halve the next"
+- **`test_threeSplitsInOneTransaction`** — three splits in sequence in one block
+- `test_splitDoesNotInterruptRunningProgram` — split combines with active yield
+- `test_splitAfterTwoYearsCombinesWithYield` — 2 years yield + 2:1 split
 
-### Por que isso é útil na vida real
+### Why this is useful in real life
 
-- **Tokenização de cotas/imóveis/fundos**: NAV muda → `applySplit` reflete.
-  Sem migração, sem snapshot.
-- **Stablecoins com yield embutido** (estilo aDAI, stETH, sUSDe): rate por
-  segundo é literalmente isso.
-- **Fidelidade com bônus por temporada**: programa permanente de 2% +
-  programa de Black Friday de +5% por 7 dias. Sobrepõem, somam, expiram
-  sozinhos.
-- **Vencimentos programados**: "yield termina em 31/dez" — coloca `end`
-  no programa. Não precisa de keeper desligando.
-- **Eventos discretos de mercado**: bonificação, ajuste por inflação
-  mensal, redução por perda de pool — qualquer coisa que se modela como
-  "multiplicador no índice" entra em `applySplit`.
-- **Tokens de salário/vesting com revisão**: gestor adiciona um novo
-  programa quando muda a regra. O passado fica intacto.
+- **Tokenization of shares/real estate/funds**: NAV changes → `applySplit` reflects it.
+  No migration, no snapshot.
+- **Stablecoins with embedded yield** (like aDAI, stETH, sUSDe): rate per
+  second is literally this.
+- **Loyalty programs with seasonal bonuses**: permanent 2% program +
+  Black Friday program of +5% for 7 days. They overlap, sum, expire
+  on their own.
+- **Programmed maturities**: "yield ends on Dec 31" — put `end`
+  in the program. No keeper needed to turn it off.
+- **Discrete market events**: bonuses, monthly inflation adjustments,
+  reduction due to pool loss — anything modeled as
+  "multiplier on the index" goes into `applySplit`.
+- **Salary/vesting tokens with revisions**: manager adds a new
+  program when the rule changes. The past stays intact.
 
-A flexibilidade de **dobrar em um dia e reduzir no outro** parece estranha
-até você lembrar que isso *é* a operação que bolsas fazem o tempo todo
-(desdobramento + grupamento), e que stablecoins algorítmicas precisam pra
-defender peg, e que fundos tokenizados precisam pra refletir AUM. Em
-contrato tradicional, cada uma dessas operações exigiria iterar holders ou
-migrar token. Aqui, é uma transação.
+The flexibility to **double one day and halve the next** seems strange
+until you remember that this *is* the operation stock exchanges do all the time
+(split + reverse split), and that algorithmic stablecoins need it to
+defend their peg, and that tokenized funds need it to reflect AUM. In
+traditional contracts, each of these operations would require iterating holders or
+migrating tokens. Here, it's one transaction.
 
 ---
 
-## Streaming payments vs. rebase index — quando usar qual
+## Streaming payments vs. rebase index — when to use which
 
-Tem outra forma comum de "dar yield em token": **streaming payments**
-(estilo Sablier / Superfluid). Cada holder tem um fluxo contínuo recebendo
-`rate × balance × dt`, claim-on-pull ou push-lazy.
+There's another common way to "provide yield on tokens": **streaming payments**
+(like Sablier / Superfluid). Each holder has a continuous stream receiving
+`rate × balance × dt`, claim-on-pull or push-lazy.
 
-A fronteira de design entre streaming e rebase fica clara assim:
+The design boundary between streaming and rebase becomes clear like this:
 
-| Operação | Streaming payments | Rebase index (essa biblioteca) |
+| Operation | Streaming payments | Rebase index (this library) |
 |---|---|---|
-| Yield contínuo, taxa fixa | ✅ | ✅ |
-| Yields acumuláveis com janelas diferentes | ✅ trivial (soma streams) | ✅ (`addYieldProgram`, taxas somam) |
-| **Desdobramento (1 vira 2)** | ✅ via mint proporcional | ✅ via `applySplit(2,1)` O(1) |
-| **Agrupamento (2 vira 1)** | ❌ exige migrar pra novo token | ✅ via `applySplit(1,2)` O(1) |
-| Compatibilidade com wallets ingênuas | ✅ saldo "real" sempre certo | ⚠️ é rebase — alguns explorers calculam errado |
-| Gas em N holders | O(1) escrita global; claim O(1) por holder | O(1) total, sem claim |
-| Yield em outro ativo (ex: dividendo em USDC) | ✅ natural | precisa camada extra |
+| Continuous yield, fixed rate | ✅ | ✅ |
+| Accumulable yields with different windows | ✅ trivial (sum streams) | ✅ (`addYieldProgram`, rates sum) |
+| **Stock split (1 becomes 2)** | ✅ via proportional mint | ✅ via `applySplit(2,1)` O(1) |
+| **Reverse split (2 becomes 1)** | ❌ requires migrating to new token | ✅ via `applySplit(1,2)` O(1) |
+| Compatibility with naive wallets | ✅ "real" balance always correct | ⚠️ it's rebase — some explorers calculate wrong |
+| Gas on N holders | O(1) global write; claim O(1) per holder | O(1) total, no claim |
+| Yield in another asset (ex: dividend in USDC) | ✅ natural | needs extra layer |
 
-**Resumo prático**: streaming não consegue *agrupar* sem trocar o token,
-porque os holders detêm tokens reais e o contrato não tem autoridade pra
-queimar à força. Rebase resolve isso de graça porque o holder nunca
-detém tokens "soltos" — detém shares, e a régua que converte share→saldo é
-o que muda. É *exatamente* a mecânica de desdobramento de ação numa bolsa
-de verdade.
+**Practical summary**: streaming can't *reverse-split* without swapping the token,
+because holders hold real tokens and the contract has no authority to
+force-burn them. Rebase solves this for free because the holder never
+holds "loose" tokens — they hold shares, and the ruler that converts share→balance is
+what changes. It's *exactly* the mechanics of stock splits on a real
+stock exchange.
 
-O custo do rebase é a compatibilidade: alguns dApps/wallets antigas não
-sabem que o saldo varia sem `Transfer` event. Wallets sérias (Etherscan,
-MetaMask, Rabby) já entendem o padrão de stETH/aTokens, então na prática
-isso só dói se você precisar listar em algum AMM antigo.
+The cost of rebase is compatibility: some old dApps/wallets don't
+know that balance varies without a `Transfer` event. Serious wallets (Etherscan,
+MetaMask, Rabby) already understand the stETH/aTokens pattern, so in practice
+this only hurts if you need to list on some old AMM.
 
 ---
 
-## Sobre snapshot
+## About snapshots
 
-Pergunta clássica: *precisa snapshot? como lidar com snapshot com muitos
-holders e limite de gas?*
+Classic question: *need snapshot? how to handle snapshot with many
+holders and gas limits?*
 
-**Pra dar yield em si: não precisa.** Yield é função do tempo e do índice.
-Ninguém precisa congelar nada. O `ERC20Snapshot` da OpenZeppelin é caro
-exatamente porque guarda histórico **por holder**, e isso é o que esse
-design evita.
+**For providing yield itself: no need.** Yield is a function of time and index.
+No one needs to freeze anything. OpenZeppelin's `ERC20Snapshot` is expensive
+exactly because it stores history **per holder**, and that's what this
+design avoids.
 
-**Se você quiser saldo histórico (governança, dividendo de outro ativo):**
-a base já guarda `_indexHistory[]` — checkpoints `(timestamp, índice)` toda
-vez que o índice muda. Pra `balanceOfAt(user, t)` completo faltaria
-checkpoint **das shares por usuário**, atualizado em transferência/mint/burn
-(estilo `ERC20Votes` da OZ). Não coloquei pra manter a biblioteca leve, mas
-é extensão direta. Custo: O(log n) por leitura, sem nunca iterar holders.
+**If you want historical balance (governance, dividend in another asset):**
+the base already stores `_indexHistory[]` — checkpoints `(timestamp, index)` every
+time the index changes. For complete `balanceOfAt(user, t)` you'd still need
+**per-user share checkpoints**, updated on transfer/mint/burn
+(like `ERC20Votes` from OZ). I didn't include it to keep the library lightweight, but
+it's a direct extension. Cost: O(log n) per read, never iterating holders.
 
-| Você quer… | Precisa snapshot? | O que fazer |
+| You want… | Need snapshot? | What to do |
 |---|---|---|
-| Dar yield contínuo | Não | Programa de yield. |
-| Programas com vencimento e acumuláveis | Não | `addYieldProgram` com `start`/`end`. |
-| "Dobrar tokens" / "Reduzir pela metade" | Não | `applySplit`. |
-| Saldo do user no bloco passado | Sim | Checkpoint **por usuário** sobre shares + `_indexHistory` (já tem). Busca O(log n). |
-| Saber `totalSupply` num bloco passado | Sim, leve | Checkpoint do `_totalShares` em mint/burn. |
+| Continuous yield | No | Yield program. |
+| Programs with maturity and accumulable | No | `addYieldProgram` with `start`/`end`. |
+| "Double tokens" / "Halve" | No | `applySplit`. |
+| User balance at past block | Yes | Checkpoint **per user** over shares + `_indexHistory` (already has). Search O(log n). |
+| Know `totalSupply` at past block | Yes, lightweight | Checkpoint `_totalShares` on mint/burn. |
 
 ---
 
-## Como o accrue funciona quando os programas se sobrepõem
+## How accrual works when programs overlap
 
-Imagina dois programas:
+Imagine two programs:
 
-- A: 10% a.a. de t=0 até t=2 anos
-- B: 10% a.a. de t=1 ano até t=3 anos
+- A: 10% APY from t=0 until t=2 years
+- B: 10% APY from t=1 year until t=3 years
 
-Se você passa 3 anos sem chamar `accrue` e pede `balanceOf` no fim, o
-contrato precisa saber:
+If you go 3 years without calling `accrue` and request `balanceOf` at the end, the
+contract needs to know:
 
-- ano 1: só A vale → +10%
-- ano 2: A e B valem → +20% (somando taxas)
-- ano 3: só B vale → +10%
+- year 1: only A applies → +10%
+- year 2: A and B apply → +20% (summing rates)
+- year 3: only B applies → +10%
 
-Pra fazer isso direito, `_currentIndex()` faz três coisas:
+To do this correctly, `_currentIndex()` does three things:
 
-1. Coleta os **breakpoints** — todos os `start`/`end` de programas que caem
-   dentro da janela `[lastAccrual, now]`.
-2. Ordena os breakpoints (insertion sort; programas são poucos e
-   controlados pelo gestor).
-3. Pra cada sub-segmento entre breakpoints consecutivos, **soma** as taxas
-   dos programas ativos naquele sub-segmento e aplica
-   `idx *= (1 + soma * dt)`.
+1. Collects **breakpoints** — all `start`/`end` of programs that fall
+   within the window `[lastAccrual, now]`.
+2. Sorts the breakpoints (insertion sort; programs are few and
+   controlled by the manager).
+3. For each sub-segment between consecutive breakpoints, **sums** the rates
+   of active programs in that sub-segment and applies
+   `idx *= (1 + sum * dt)`.
 
-Resultado: 1000 → 1100 → 1320 → 1452 (testado em
+Result: 1000 → 1100 → 1320 → 1452 (tested in
 `test_partialOverlapPrograms`).
 
-Trade-off: a aplicação é **linear dentro de cada sub-segmento, composta
-entre sub-segmentos**. Não é juros compostos contínuos puros (que dariam
-~1.21 por ano com 20%, vs. nosso 1.20). O erro é fração de basis point em
-janelas curtas e taxas razoáveis. Pra trocar pra composto contínuo de
-verdade, precisa `rpow` (estilo MakerDAO) — fica mais caro em gas. Não
-fiz porque na prática ninguém percebe a diferença.
+Trade-off: the application is **linear within each sub-segment, compounded
+between sub-segments**. It's not pure continuous compound interest (which would give
+~1.21 per year at 20%, vs. our 1.20). The error is a fraction of a basis point in
+short windows and reasonable rates. To switch to true continuous compounding,
+you need `rpow` (like MakerDAO) — it's more expensive in gas. I
+didn't do it because in practice no one notices the difference.
 
 ---
 
-## Como rodar
+## How to run
 
-Pré-requisitos: [Foundry](https://book.getfoundry.sh/getting-started/installation).
+Prerequisites: [Foundry](https://book.getfoundry.sh/getting-started/installation).
 
 ```bash
 git clone --recurse-submodules https://github.com/afa7789/yield_stock_split
@@ -321,27 +321,27 @@ forge test -vvv
 forge test --match-test test_doubleTodayHalveTomorrow -vvv
 ```
 
-Se você esqueceu o `--recurse-submodules`:
+If you forgot the `--recurse-submodules`:
 
 ```bash
 git submodule update --init --recursive
 ```
 
-### Usar como dependência
+### Using as a dependency
 
-Dentro do seu projeto Foundry:
+Inside your Foundry project:
 
 ```bash
 forge install afa7789/yield_stock_split
 ```
 
-E no seu contrato:
+And in your contract:
 
 ```solidity
 import {ERC20YieldSplit} from "yield_stock_split/ERC20YieldSplit.sol";
 ```
 
-### Deploy do exemplo concreto
+### Deploy the concrete example
 
 ```bash
 forge create src/YieldToken.sol:YieldToken \
@@ -352,19 +352,19 @@ forge create src/YieldToken.sol:YieldToken \
 
 ---
 
-## API resumida
+## Summary API
 
-### `ERC20YieldSplit` (abstrata)
+### `ERC20YieldSplit` (abstract)
 
 ```solidity
-// ERC20 público
+// Public ERC20
 function totalSupply() public view virtual returns (uint256);
 function balanceOf(address) public view virtual returns (uint256);
 function transfer(address to, uint256 amount) external returns (bool);
 function transferFrom(address from, address to, uint256 amount) external returns (bool);
 function approve(address spender, uint256 amount) external returns (bool);
 
-// Específico
+// Specific
 function sharesOf(address) external view returns (uint256);
 function currentIndex() external view returns (uint256);
 function programsLength() external view returns (uint256);
@@ -374,7 +374,7 @@ function indexHistory(uint256 i) external view returns (IndexPoint memory);
 function APYBpsToRate(uint256 apyBps) public pure returns (uint128);
 function accrue() external;
 
-// Hooks internos pra subclasse expor com access control próprio
+// Internal hooks for subclass to expose with own access control
 function _mint(address to, uint256 amount) internal virtual;
 function _burn(address from, uint256 amount) internal virtual;
 function _addYieldProgram(uint64 start, uint64 end, uint128 ratePerSecond)
@@ -383,9 +383,9 @@ function _deactivateYieldProgram(uint256 id) internal virtual;
 function _applySplit(uint256 numerator, uint256 denominator) internal virtual;
 ```
 
-### `YieldToken` (concreto, exemplo de access control)
+### `YieldToken` (concrete, access control example)
 
-Mesma superfície da base, mais:
+Same surface as the base, plus:
 
 ```solidity
 function manager() external view returns (address);
@@ -400,21 +400,21 @@ function applySplit(uint256 numerator, uint256 denominator) external; // onlyMan
 
 ---
 
-## Trade-offs e o que ficou de fora
+## Trade-offs and what was left out
 
-| Coisa | Status | Por quê |
-|---|---|---|
-| Juros lineares por sub-segmento | Implementado | Erro \<1 bp em rates típicas, gas barato. |
-| Juros compostos contínuos (`rpow`) | Não tem | Trocar é uma função; só vale a pena com rates altíssimas. |
-| `balanceOfAt(user, t)` | Tem `_indexHistory`, falta checkpoint de shares por user | Extensão direta no estilo `ERC20Votes`. |
-| Eventos `Transfer` em accrue/split | Não emite | Em rebase, emitir um Transfer por holder não escala — é exatamente o que estamos evitando. Indexers de rebase leem o índice. |
-| Multisig / DAO de gestores | Não tem (no exemplo concreto) | A base é agnóstica. O exemplo `YieldToken` usa um endereço único; herda e troca pra Ownable/AccessControl/Safe à vontade. |
-| Permit (EIP-2612) | Não tem | Adição padrão se precisar approve gasless. |
-| Pausabilidade | Não tem | Adição padrão se precisar. |
-| Limite do número de programas | Não tem | O gestor controla. Em produção, recomendo cap (~50) pra manter `accrue` barato (é O(programas²) no pior caso). |
+| Thing | Status | Why |
+| --- | --- | --- |
+| Linear interest per sub-segment | Implemented | Error <1 bp at typical rates, cheap gas. |
+| Continuous compound interest (`rpow`) | Not present | Swapping is one function; only worth it with very high rates. |
+| `balanceOfAt(user, t)` | Has `_indexHistory`, missing per-user share checkpoints | Direct extension in `ERC20Votes` style. |
+| `Transfer` events on accrue/split | Does not emit | In rebase, emitting a Transfer per holder doesn't scale — it's exactly what we're avoiding. Rebase indexers read the index. |
+| Multisig / DAO managers | Not present (in concrete example) | Base is agnostic. The `YieldToken` example uses a single address; inherit and swap to Ownable/AccessControl/Safe at will. |
+| Permit (EIP-2612) | Not present | Standard addition if you need gasless approve. |
+| Pausability | Not present | Standard addition if you need it. |
+| Limit on number of programs | Not present | Manager controls it. In production, I recommend a cap (~50) to keep `accrue` cheap (it's O(programs²) in worst case). |
 
 ---
 
-## Licença
+## License
 
 MIT.

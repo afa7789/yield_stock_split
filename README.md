@@ -20,6 +20,39 @@ porque o problema deixa de existir.
 
 ---
 
+## Quick start
+
+```solidity
+// Solidity ^0.8.24
+import {YieldToken} from "yield_stock_split/YieldToken.sol";
+
+YieldToken token = new YieldToken("Yield", "YLD", manager);
+
+// 1. Emite 1000 tokens pra alice (todo mundo já existe? só mintar mais)
+token.mint(alice, 1_000e18);
+
+// 2. Programa de yield: 5% a.a. por 1 ano
+uint128 r = token.APYBpsToRate(500);
+token.addYieldProgram(uint64(block.timestamp), uint64(block.timestamp + 365 days), r);
+
+// 3. Yield extra acumulável: +3% a.a. só nos próximos 30 dias
+//    (durante a sobreposição os saldos rendem 5% + 3% = 8%)
+token.addYieldProgram(uint64(block.timestamp), uint64(block.timestamp + 30 days),
+                      token.APYBpsToRate(300));
+
+// 4. Desdobramento de ação 2:1 — todo saldo dobra, em uma tx
+token.applySplit(2, 1);
+
+// 5. Agrupamento 1:2 — todo saldo cai pela metade, em uma tx
+//    (pode ser hoje, amanhã, ou cinco minutos depois do split anterior)
+token.applySplit(1, 2);
+```
+
+Custo de cada uma dessas operações em gas: **constante**, independente de
+quantos holders o token tem.
+
+---
+
 ## Como ela é estruturada (estilo OpenZeppelin)
 
 ```
@@ -305,7 +338,7 @@ forge install afa7789/yield_stock_split
 E no seu contrato:
 
 ```solidity
-import {ERC20YieldSplit} from "yield_stock_split/src/ERC20YieldSplit.sol";
+import {ERC20YieldSplit} from "yield_stock_split/ERC20YieldSplit.sol";
 ```
 
 ### Deploy do exemplo concreto
